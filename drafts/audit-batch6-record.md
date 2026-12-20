@@ -1,0 +1,81 @@
+# 审计修复第 6 批记录：D-04 关键业务链路空 catch 补日志
+
+- 执行日期：2026-12-20 09:00–09:10 CST
+- 范围：只做 D-04，只改 `src/App.tsx`、`src/auth.tsx`（`src/pages/Login.tsx`、`src/pages/Chat.tsx` 逐个核对后零改动）。
+- 工作区：`~/workspace/qznb-audit-b6`，分支 `feat/audit-b6-d04-empty-catch`，本地提交 `adc5c0a`。
+- PR：qznb #1169（未合并，合并由主代理定），API 提交 `6f12a1d19a367eda5d99d64d63537d88b7b86d92`，分支 `feat/audit-b6-d04-empty-catch`。
+- 未改生产库，无迁移；不改 Dock、液态玻璃，不动其他批次。
+
+## 基底与三方合并
+
+- 基底：本地 `origin/main` 引用 `f61c228`（第 3 批合并提交），未跑 `git fetch`。
+- 注意：`~/workspace/qznb-audit-b6` 路径已存在，是干净的 detached HEAD（`f61c228`，零改动），未复用 b2/b3/b4/b5 任一 worktree；直接在其上建了新分支，未重新 `worktree add`。
+- Live main 核对（GitHub API 只读）：当前 HEAD `5d3848f3`（PR #1168 合并提交）。
+  - `src/auth.tsx`、`src/pages/Login.tsx`、`src/pages/Chat.tsx` 的 blob 与基底完全一致，无重叠改动，无需合并。
+  - `src/App.tsx` 基底 `bd0685f` → live `f630e63`，差异只有第 4 批的顶栏玻璃撤挂（imports、preloadTopNavFromEvent、顶栏整块、LiquidGlassScene→div）；与本次 3 处改动无重叠。
+  - 合并方式：`git merge-file`（base=f61c228 版，current=本次修改版，other=live 版），0 冲突，0 冲突标记。合并后 App.tsx 行数 2197，与 live 版一致。
+- 推送走 Git Data API：blob 与本地 `git hash-object` 逐个校验一致 → 以 live main 树（`9ea7fd2d`）为 base_tree 建 tree → 建 commit（父提交 live main HEAD `5d3848f3`）→ 建分支 ref → 开 PR。未 force-push，未合并 PR。
+
+## 逐个 catch 分类表
+
+判定口径：(a) 真吞掉业务错误（网络请求、Supabase/数据库操作、登录鉴权）→ 补日志/错误态；(b) 有意忽略（本地存储、尽力而为的重试链路）→ 不动或只加注释。行号为基底 `f61c228` 版；合并后 App.tsx 的 3 处改动在 L829、L1282（注释）、L1303，auth.tsx 在 L96。
+
+### 改了的（3 处日志 + 1 处注释）
+
+| 文件:行 | try 里是什么 | 改法 |
+|---|---|---|
+| `src/auth.tsx:92` | `supabase.auth.getSession()`，失败此前静默按未登录处理 | (a) `.catch((error) => { console.warn('auth session load failed', error); ... })`，不弹错、不改流程 |
+| `src/App.tsx:839` | 通知未读数 `supabase.from('notifications').select(..., { count: 'exact', head: true })`，此前 `catch {}` 全空 | (a) `catch (error) { console.warn('notification unread count load failed', error); }`，红点仍停旧值，不弹错 |
+| `src/App.tsx:1309` | 登录弹窗公告 `supabase.from('board_messages').select('*')...limit(10)`，此前 `catch { /* 忽略 */ }` | (a) `catch (error) { console.warn('login popup announcement load failed', error); }`，无弹窗、不弹错，下次登录再拉 |
+| `src/App.tsx:1294` | 内层 `JSON.parse(localStorage ca_popup_counts / ca_popup_seen)` | (b) 只加注释：`/* 本地计数损坏就按空计数继续，不挡公告加载 */`，零行为改动 |
+
+三处日志均不含密码、令牌、私人消息内容、邮箱等敏感数据（getSession 错误为通用 AuthError；另两处为 Supabase 查询错误对象）。
+
+### 核对后保留的（不动）
+
+**src/App.tsx**
+- L206 未读私信数 RPC：catch 已 `return 0`，有兜底。
+- L278 重置密码、L428 维护订阅、L448 维护码兑换、L1677/1692/1708/1723 GPS：catch 均已 `setErr`/`setError` 置错误态。
+- L599 `member_presence` upsert、L1624 心跳 upsert：统计写入，注释写明失败不阻断主流程。
+- L633 `syncWeb`、L696 新版检查 fetch、L1517 站点配置刷新、L805/824/872/935 红点计数：尽力而为、下次轮询再试，均已有注释说明意图；其中 L872/L1517 还保留上次成功状态。
+- L705/710/731/781/787/1846/1854/1876 偏好与本地存储读写、L445/1319/1382/1392/1403/1406/1417/1431/1440/1483/1490 会话存储读写、L1371 URL 解析、L1774 `history.replaceState`、L1353 分析 `.catch`：本地存储不可用或解析失败时按默认值继续，均已有注释或兜底。
+- L1874 弹窗内 `syncWeb`：注释写明弹窗内显示失败。
+
+**src/auth.tsx**
+- L28 `readGuestIdentity`：损坏的游客会话清掉并返回 null，catch 内已有清理动作。
+- L69/74/84/97 会话存储读写：游客身份存取，失败不影响登录态。
+
+**src/pages/Login.tsx（零改动）**
+- L207 登录主流程 catch：已 `setErr` 并调 `record_auth_login_failure` 只报方法 + 固定失败分类，注释明确不发送邮箱/用户名/密码/原始错误。
+- L307/325/341/365/420 注册与验证码 catch：均已 `setErr` 映射友好文案。
+- L158/167 恢复登录链接与取消设备信任：均已 `setRecoveryMessage`。
+- L39 背景 JSON 解析、L128/184/212/248/250 存储读写：按默认值继续。
+- L259/266 QQ 头像导入：注释写明非阻断、可超时放弃，不挡注册。
+
+**src/pages/Chat.tsx（零改动）**
+- L2019/2080/2133/2177/2211/2233/2264/2410/2549/3032/3093/3134 发送、上传、转发等业务 catch：均已 `console.error` + `setError`/`toast`。
+- L237 下载、L2972/3915 复制：均已 `toast.error`。
+- L2260 视频封面生成：`console.info`，失败仍继续发视频。
+- L342 `isSingleEmoji`、L3412 壁纸亮度：本地计算失败按默认值继续。
+- L462/1073/1100/2338/2509/2604/2848/2859/2869/4145/860：本地存储、录音器停止、指针捕获、草稿保存，均为尽力而为且有注释。
+
+## 检查结果（worktree 内，合并后状态）
+
+- `npm run typecheck`：通过，0 错误。
+- `npm run build`：通过，`✓ built in 15.12s`（仅既有 >500KB 分块警告）。
+- `npm run test:unit`：139 文件 / 1662 测试全过（94.7s）。
+  - 注：此前批次在同一基底报 138 文件 / 1661 测试；本次实测为 139/1662，`find src -name '*.test.*'` 也是 139 个文件，多出的 1 个文件/测试未深究原因，全部通过是实测结果。
+- `npm run check:styles`：通过。`npm run check:admin-styles`：通过。
+- `git status`：只有 `src/App.tsx`、`src/auth.tsx` 两个文件改动；`git diff --stat`：App.tsx +24/-53（含第 4 批合并的 -49 行顶栏玻璃），auth.tsx +8/-1。
+- 未改生产库，无迁移。
+
+## 未验证项
+
+- 线上交互核对：三条新日志是否在对应失败场景真的打出（需断网/失败场景实测），未做；只验证了编译、构建与单测。
+- 未拿真实账号做登录失败、通知拉取失败等利用/故障注入验证。
+- PR #1169 的 CI 检查与 Pages 部署状态待主代理合并后核对。
+- 其余 D-04 范围外的空 catch（如其他文件）不在本批范围，未碰。
+
+## 回滚
+
+- revert PR #1169 即可；三条日志与一句注释随之消失，行为回到静默吞错。
