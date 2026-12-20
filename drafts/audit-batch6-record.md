@@ -3,7 +3,7 @@
 - 执行日期：2026-12-20 09:00–09:10 CST
 - 范围：只做 D-04，只改 `src/App.tsx`、`src/auth.tsx`（`src/pages/Login.tsx`、`src/pages/Chat.tsx` 逐个核对后零改动）。
 - 工作区：`~/workspace/qznb-audit-b6`，分支 `feat/audit-b6-d04-empty-catch`，本地提交 `adc5c0a`。
-- PR：qznb #1169（未合并，合并由主代理定），API 提交 `6f12a1d19a367eda5d99d64d63537d88b7b86d92`，分支 `feat/audit-b6-d04-empty-catch`。
+- PR：qznb #1169（已于 2026-12-20 09:09:40 CST 合并，合并提交 `2b54800f`，按旧头 `6f12a1d1` 合并；撤回提交 `7711df3` 不在其中，见下方修正），API 提交 `6f12a1d19a367eda5d99d64d63537d88b7b86d92`，分支 `feat/audit-b6-d04-empty-catch`。
 - 未改生产库，无迁移；不改 Dock、液态玻璃，不动其他批次。
 
 ## 基底与三方合并
@@ -22,6 +22,10 @@
 
 ### 改了的（3 处日志 + 1 处注释）
 
+> 修正（2026-12-20 09:09–09:12）：主代理逐行对比 PR diff 后发现，实际改动比本表多 1 处——`src/App.tsx` 的 `refreshSiteConfig` catch（合并后约 L1509–1512）也被加了 `console.warn('site config load failed', e)` 及一句注释。该处属本批原定保留不动的尽力而为重试链路（原注释“保留上一次成功配置；短暂网络故障不应让维护页闪烁。”），与记录不一致，已撤回。撤回后 App.tsx 恢复成 `catch {` + 仅一句原注释，与基底 `f61c228` 该处逐字一致；其余三处日志与本地计数注释一字未动。撤回提交：API `7711df37edea91697f2df0bc6dd0b77909160e53`（本地 `7dab4ef`），父提交为当时 PR 头 `6f12a1d1`，base_tree 用该提交的树，推到同一分支 `feat/audit-b6-d04-empty-catch`，未 force-push。撤回后 PR 对 live main 的 diff 为 App.tsx +14/-4、auth.tsx +7/-1（即 +21/-5，与最初声称的一致）；撤回本身相对旧 PR 头为 App.tsx +1/-3。撤回后重跑：typecheck 通过（0 错误）、build 通过（9.46s）、test:unit 139 文件 / 1662 测试全过。
+>
+> **注意——PR 合并时序问题**：撤回提交推上去之后核查发现，PR #1169 已于 2026-12-20 09:09:40 CST 被合并，合并提交 `2b54800f`，父提交为 `5d3848f3` + `6f12a1d1`，即按**旧头**合并，撤回提交不在其中。当前 main（`2b54800f`）仍含 `site config load failed` 这一行（已读 main 版 App.tsx 核实）。分支现为 ahead 1 / behind 1（ahead 即撤回提交 App.tsx +1/-3），需另开一个后续 PR 才能把撤回带进 main。本次按任务只做到推新提交为止，未开后续 PR、未合并任何东西。旧 CI run 50562941486（对应 `6f12a1d1`）现已 completed / success；新提交 `7711df3` 暂无 CI run / check-runs 记录（核查时为空），后续 PR 的 CI 需重新跑绿再合。
+
 | 文件:行 | try 里是什么 | 改法 |
 |---|---|---|
 | `src/auth.tsx:92` | `supabase.auth.getSession()`，失败此前静默按未登录处理 | (a) `.catch((error) => { console.warn('auth session load failed', error); ... })`，不弹错、不改流程 |
@@ -37,7 +41,7 @@
 - L206 未读私信数 RPC：catch 已 `return 0`，有兜底。
 - L278 重置密码、L428 维护订阅、L448 维护码兑换、L1677/1692/1708/1723 GPS：catch 均已 `setErr`/`setError` 置错误态。
 - L599 `member_presence` upsert、L1624 心跳 upsert：统计写入，注释写明失败不阻断主流程。
-- L633 `syncWeb`、L696 新版检查 fetch、L1517 站点配置刷新、L805/824/872/935 红点计数：尽力而为、下次轮询再试，均已有注释说明意图；其中 L872/L1517 还保留上次成功状态。
+- L633 `syncWeb`、L696 新版检查 fetch、L1517 站点配置刷新、L805/824/872/935 红点计数：尽力而为、下次轮询再试，均已有注释说明意图；其中 L872/L1517 还保留上次成功状态。——其中 L1517 站点配置刷新在修正前曾被误加一条 `site config load failed` 日志（见“改了的”一节修正），撤回后现已核实与基底逐字一致，真的未动。
 - L705/710/731/781/787/1846/1854/1876 偏好与本地存储读写、L445/1319/1382/1392/1403/1406/1417/1431/1440/1483/1490 会话存储读写、L1371 URL 解析、L1774 `history.replaceState`、L1353 分析 `.catch`：本地存储不可用或解析失败时按默认值继续，均已有注释或兜底。
 - L1874 弹窗内 `syncWeb`：注释写明弹窗内显示失败。
 
