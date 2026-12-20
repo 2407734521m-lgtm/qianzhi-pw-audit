@@ -1,25 +1,42 @@
--- C-08-A 迁移草案（未执行，仅供审查）
+-- C-08-A 迁移草案 v2（未执行，仅供审查）
 -- 决定：2026-12-20 用户选 A（首次提交由服务端铸造答题人 token）。
+-- 归属：建议放 qznb 主仓 supabase/migrations（用户定），文件名时间戳待定——
+--   须先 fetch origin/main 核对最新迁移再编号；本地 ~/workspace/qznb 已过期
+--   （HEAD e895dff，behind origin/main 18 提交，最新迁移文件停在 20261121），
+--   不能以本地工作区为准。qznb-admin 不重复维护同一份迁移。
+-- 前置缺口：第 3 批迁移（couple_quiz_completed_immutable）的文件在 qznb、
+--   qznb-admin、qznb-couple-quiz-admin 三处工作区均不存在，生产 schema_migrations
+--   里只有时间戳版本号、无法按名映射。实施前须先在 origin/main 上定位第 3 批文件；
+--   若 origin/main 上也没有，须先把第 3 批（及原始 20261205213000）补档进 qznb 主仓，
+--   再接本迁移，否则迁移链断档。单权威源未闭环前不要 apply。
 -- 基底：生产 couple_quiz_submit 的实际定义（2026-12-20 只读 pg_get_functiondef 核对）。
 --   不要以仓库 20261205213000 版为准：该版 upsert 缺少 `where status <> 'completed'`
---  （第 3 批已在生产补上，仓库文件未同步），且 qznb / qznb-admin 两仓 migrations 里
---   根本没有 couple_quiz 文件。迁移落点（放哪一仓）待审查时确认。
+--  （第 3 批已在生产补上，仓库文件未同步）。
 -- 目标库：class-youth-archive2 (ldypnxxxgscibopgiaso)。
 -- 旧数据：生产现 7 行全 in_progress、0 行 completed（2026-12-05~06），
 --   全部冻结（hash 为 NULL → 拒绝再写），管理端仍可见，不删、不补 token。
 --
--- 关键点：
---   1. 旧的 9 参数 void 版必须先 DROP，否则它仍可被调用、绕过 token 校验
---      （PostgREST 按参数匹配，旧签名留着就是一条旁路）。
---   2. 铸造必须原子：同一会话 id 的并发首次创建用 pg_advisory_xact_lock 串行化，
---      再加 INSERT ... ON CONFLICT DO NOTHING 兜底；FOUND 用完立刻存变量
---      （P0-1 的教训：聚合/后续查询会冲掉 FOUND）。
---   3. 只存 SHA-256 哈希，不存明文；明文只在铸造成功时返回一次。
---   4. 认证类失败一律返回 jsonb {ok:false, error:...}，不 raise，
---      使 api.qianzhi.pw 代理与 Supabase 直连两通道的响应协议完全一致；
---      输入格式校验仍沿用现版的 raise（与现版行为一致）。
---   5. to/from 只在建行时写入，之后冻结；completed 一律不可覆盖，
---      也不许 completed → in_progress 回退。
+-- v2 修改（第一轮审查）：
+--   1. pgcrypto 在 extensions schema（生产实查），search_path='' 时无限定调用会失败。
+--      gen_random_bytes / digest 一律写 extensions. 限定；其余一律写 pg_catalog. 限定。
+--   2. 首次铸造只允许 in_progress：无 token 首建 completed 直接拒绝。
+--   3. token 格式校验：64 位小写十六进制，否则 invalid_token（先于 digest 校验，
+--      超长 token 不进 digest）。
+--   4. 结尾 NOTIFY pgrst, 'reload schema'（PostgREST 刷新 schema 缓存）。
+--   5. 附回滚方案（见文件末尾注释）：回滚绝不恢复旧的 9 参数无归属校验函数。
+--
+-- 关键点（v1 已有，保留）：
+--   * 旧的 9 参数 void 版必须先 DROP，否则它仍可被调用、绕过 token 校验
+--     （PostgREST 按参数匹配，旧签名留着就是一条旁路）。
+--   * 铸造必须原子：同一会话 id 的并发首次创建用 pg_advisory_xact_lock 串行化，
+--     再加 INSERT ... ON CONFLICT DO NOTHING 兜底；FOUND 用完立刻存变量
+--     （P0-1 的教训：聚合/后续查询会冲掉 FOUND）。
+--   * 只存 SHA-256 哈希，不存明文；明文只在铸造成功时返回一次。
+--   * 认证类失败一律返回 jsonb {ok:false, error:...}，不 raise，
+--     使 api.qianzhi.pw 代理与 Supabase 直连两通道的响应协议完全一致；
+--     输入格式校验仍沿用现版的 raise（与现版行为一致）。
+--   * to/from 只在建行时写入，之后冻结；completed 一律不可覆盖，
+--     也不许 completed → in_progress 回退。
 
 begin;
 
@@ -84,7 +101,7 @@ begin
   end if;
 
   -- 同一会话 id 的并发首次创建串行化（事务级咨询锁，随事务结束释放）。
-  perform pg_advisory_xact_lock(hashtext(p_id::text));
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext(p_id::text));
 
   select * into v_row
     from public.couple_quiz_sessions
@@ -92,13 +109,19 @@ begin
   v_exists := found;
 
   if not v_exists then
-    -- 首次创建：服务端铸造 256 bit token。调用方自带 token 来建行的一律拒绝，
-    -- token 只能由服务端铸造，不接受客户端自选。
+    -- 首次铸造只允许 in_progress：无 token 首建 completed 直接拒绝，
+    -- 不许绕过进度阶段一步到位完成。
+    if p_status <> 'in_progress' then
+      return jsonb_build_object('ok', false, 'error', 'mint_requires_in_progress');
+    end if;
+    -- token 只能由服务端铸造，不接受客户端自选：调用方自带 token 来建行的一律拒绝。
     if p_token is not null then
       return jsonb_build_object('ok', false, 'error', 'unexpected_token');
     end if;
-    v_token := encode(pg_catalog.gen_random_bytes(32), 'hex');
-    v_hash := pg_catalog.digest(v_token, 'sha256');
+    -- pgcrypto 在 extensions schema（生产实查）：search_path='' 时必须写限定名，
+    -- 无限定调用会在运行时报 function does not exist。
+    v_token := pg_catalog.encode(extensions.gen_random_bytes(32), 'hex');
+    v_hash := extensions.digest(v_token, 'sha256');
     insert into public.couple_quiz_sessions (
       id, to_name, from_name, status, started_at, finished_at,
       total_seconds, current_index, answers, updated_at,
@@ -137,9 +160,12 @@ begin
   if v_row.responder_token_hash is null then
     return jsonb_build_object('ok', false, 'error', 'session_frozen');
   end if;
-  -- token 与 session id 必须同时匹配；缺 token、错 token、跨会话 token 一律拒绝。
+  -- token 格式校验先于哈希校验：64 位小写十六进制（gen_random_bytes(32) 的 hex 形式）；
+  -- 超长 / 非十六进制 token 直接拒绝，不进 digest。
   if p_token is null
-     or pg_catalog.digest(p_token, 'sha256') <> v_row.responder_token_hash then
+     or pg_catalog.char_length(p_token) <> 64
+     or p_token !~ '^[0-9a-f]{64}$'
+     or extensions.digest(p_token, 'sha256') <> v_row.responder_token_hash then
     return jsonb_build_object('ok', false, 'error', 'invalid_token');
   end if;
   -- 已完成不可覆盖，也不可回退成 in_progress。
@@ -175,3 +201,17 @@ revoke all on function public.couple_quiz_submit(uuid, text, text, text, timesta
 grant execute on function public.couple_quiz_submit(uuid, text, text, text, timestamptz, timestamptz, numeric, int, jsonb, text) to anon, authenticated;
 
 commit;
+
+-- PostgREST 刷新 schema 缓存（新签名否则可能继续报旧函数不存在 / 参数不匹配）。
+notify pgrst, 'reload schema';
+
+-- 回滚方案（单独的新迁移文件执行，绝不编辑已应用的迁移；绝不恢复旧 9 参数函数）：
+--   1. 前置快照（apply 前）：记录 couple_quiz_sessions 行数与最新 updated_at；
+--      需要时用 pg_dump 单表备份。回滚不删列、不删哈希（删了就毁掉已铸造的 token，
+--      堵死向前修复的路）。
+--   2. 回滚迁移：把 couple_quiz_submit（10 参数 jsonb 版）函数体替换为桩，
+--      一律返回 jsonb_build_object('ok', false, 'error', 'quiz_disabled')，
+--      不写表。前端保持 C-08-A 版（它会把 {ok:false} 显示给用户），
+--      不要把前端回滚到旧的静默吞错版。
+--   3. 验证：submit 返回 quiz_disabled；admin_list 仍可读；维护模式状态不动。
+--   4. 之后只向前修复，不重开无归属校验的写入入口。
