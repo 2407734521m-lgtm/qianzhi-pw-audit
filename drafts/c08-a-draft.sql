@@ -1,18 +1,33 @@
--- C-08-A 迁移草案 v3（未执行，仅供审查）
+-- C-08-A 迁移草案 v4（未执行，仅供审查）
 -- 决定：2026-12-20 用户选 A（首次提交由服务端铸造答题人 token）。
 -- 归属：qznb 主仓 supabase/migrations（用户定），qznb-admin 不重复维护。
 --   文件名时间戳待定：必须大于 origin/main 当前最新迁移
 --   20261220150000_wo55_big10_chat_rooms.sql（2026-12-20 实查），
 --   实施时重新 fetch origin/main 再编号，勿沿用过期本地工作区。
--- 迁移源（v3 已核实，纠正 v2 的错误结论）：
---   三份原始迁移在 qznb/main 上都存在：
+-- v4 说明（第三轮审查 2026-12-20 12:23，条件通过，生产迁移仍不批准）：
+--   本文件执行体与 v3 一字未改（数据库核心设计条件通过、待测试库验证）；
+--   仅更新头部注释：迁移历史调查纠正 + 版本号收敛方案引用。
+--   前端可靠性设计（submissionStatus 状态机、flushPendingSave 重构、
+--   mintPending 持久化、Token 写盘校验）见配套文档
+--   drafts/c08-a-migration-draft-20261220.md §3.1-§3.4 与 §4 测试 20-24。
+-- 迁移源（v4 已纠正 v3 的错误结论）：
+--   三份原始迁移在 qznb/main 上都存在，v4 已重新拉取全文核对：
 --     20261205131224_couple_quiz_sessions.sql（原始建表，原 20261205213000 补档改名）
 --     20261205214500_couple_quiz_no_downgrade.sql（防降级，upsert 加 where … or excluded.status='completed'）
 --     20261220030200_couple_quiz_completed_immutable.sql（第 3 批，删掉 or 分支）
---   但生产 schema_migrations 只登记了 20261205131224；
---   20261205214500 与 20261220030200 不在生产记录里（全量核对 ≥20261205 的版本清单）。
---   文件存在 ≠ 已按该版本应用：生产函数体与最终文件一致，但应用记录缺失是漂移，
---   实施前须逐文件比对函数体、或在记录里显式写明漂移口径，不能写成“已逐一对应”。
+--   生产 schema_migrations 实际登记（用户 2026-12-20 12:23 只读核实，
+--   statements 已核实有对应 SQL）：
+--     20261205131224 / couple_quiz_sessions
+--     20261205131841 / couple_quiz_no_downgrade
+--     20261219185125 / 20261220_couple_quiz_completed_immutable
+--   后两项的 version 与仓库文件 version 前缀不同，名称能对应上；
+--   “缺失迁移登记”已缩小为“版本号与仓库文件名不一致”，不要再写成生产完全没有登记。
+--   收敛方案（只写方案，不执行）：先核对生产 statements 与 GitHub 文件内容一致，
+--   再 metadata-only migration repair 对齐——20261205131841→20261205214500、
+--   20261219185125→20261220030200（旧 version 标 reverted、仓库规范 version 标 applied，
+--   四个操作连续完成，中间禁止 db push；避免重新执行较早的 no_downgrade、
+--   短暂恢复已完成记录可被覆盖的旧行为）。详见配套文档 §1.4。
+--   官方文档：https://supabase.com/docs/reference/cli/supabase-migration-repair
 --   qznb-admin/main 另有独立 migrations 目录（2 份维护订阅迁移），C-08 不放那边。
 -- 基底：生产 couple_quiz_submit 的实际定义（2026-12-20 只读 pg_get_functiondef 核对），
 --   与最终文件 20261220030200 一致（where status <> 'completed'）。
@@ -23,7 +38,7 @@
 -- v3 修改（第二轮审查）：
 --   P0-1. p_token 去掉 DEFAULT NULL，改为必填参数。PostgREST 会给带默认值的参数补 NULL，
 --     旧前端 9 参数调用仍能匹配新函数并铸造无人持有的 token；去掉默认值后旧调用无法匹配。
---     新前端首次铸造必须明确发送 p_token: null。
+--     新前端首次铸造必须明确发送 p_token: <redacted>
 --   P0-2. 铸造响应丢失与双通道 fallback 的冲突由前端状态机解决（服务端不新增状态）：
 --     仅当“本次是新会话首次铸造 + 本地无 token + 主通道传输失败无响应 + 备用通道同请求
 --     返回 invalid_token”四条件齐时，才进入 mint_outcome_unknown，废弃旧 id、生成新 id、
