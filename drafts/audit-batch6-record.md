@@ -4,6 +4,7 @@
 - 范围：只做 D-04，只改 `src/App.tsx`、`src/auth.tsx`（`src/pages/Login.tsx`、`src/pages/Chat.tsx` 逐个核对后零改动）。
 - 工作区：`~/workspace/qznb-audit-b6`，分支 `feat/audit-b6-d04-empty-catch`，本地提交 `adc5c0a`。
 - PR：qznb #1169（已于 2026-12-20 09:09:40 CST 合并，合并提交 `2b54800f`，按旧头 `6f12a1d1` 合并；撤回提交 `7711df3` 不在其中，见下方修正），API 提交 `6f12a1d19a367eda5d99d64d63537d88b7b86d92`，分支 `feat/audit-b6-d04-empty-catch`。
+- 后续 PR：qznb #1170（同一分支，撤回提交 `7711df3`，App.tsx +1/-3），CI build completed / success、mergeable_state clean 后用户点头合并，合并提交 `2599438b`。主代理核实 main 头即 `2599438b`，App.tsx 里 `site config load failed` 已消失，其余三处日志仍在；Pages 部署 run 50564201079 在合并时 in_progress，待 success 后本批才算完全上线。
 - 未改生产库，无迁移；不改 Dock、液态玻璃，不动其他批次。
 
 ## 基底与三方合并
