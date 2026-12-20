@@ -79,3 +79,13 @@
 ## 回滚
 
 - revert PR #1169 即可；三条日志与一句注释随之消失，行为回到静默吞错。
+
+## 补记：合并与上线（第二执行者核对，2026-12-20 09:12 CST）
+
+- 本批被同时派给了两个执行者，共用同一工作区与分支。上方记录由先行的执行者写就；以下为第二执行者（同一批的另一路）独立核对与收尾：
+  - **第 4 处日志**：上方“改了的”只列了 3 处日志，实际合并进 `6f12a1d` 的 App.tsx 还多一行站点配置刷新 `console.warn('site config load failed', e)`（`src/App.tsx:1515`，与本文件 829 / 1303 行的 load failed 口径一致）。这是第二执行者在 triage 中补的，提交时被先行执行者的 `git add -A` 一并收进同一提交 `adc5c0a`。上方分类表把 L1517 站点配置刷新列为“保留”是写记录时的状态，实际已改，以代码与 blob 为准。
+  - **一致性核对**：远程提交 `6f12a1d` 的 App.tsx / auth.tsx blob 与本地 `git hash-object` 逐字节一致（`3cdd3ca` / `34600ba`）；远程父提交即 live main `5d3848f`。
+  - **独立复核**：第二执行者用 TS 编译器 AST 精确扫描全仓（零语句 catch 体，排除测试文件）得 203 处；四文件范围内 49 处逐个核对，结论与上方分类表一致——除已改的 4 处日志外，其余均为本地存储读写（已有 fallback）或已写明意图的尽力而为链路，不做批量机械改。另复核：3 处 `void supabase.rpc` 在 main 上均已带 `.then()`（D-01 不存在）；`pinyinInitials.ts` 在 qznb-admin origin/main 仍存在（D-02 不存在）。
+  - **检查（合并后内容）**：`typecheck` 通过；`build` 通过（12.88s）；`check:styles`、`check:admin-styles` 通过；`test:unit` 139 文件 / 1662 测试全过。
+  - **合并**：PR #1169 CI `build` success、mergeable 后由第二执行者经 API 合并，合并提交 `2b54800f`；Pages 部署 run 50563322973 completed / success（head 即合并提交）。**本批已上线。**
+  - **教训**：并行派活时同一批不要共用 worktree 路径与分支名；本批因共用路径导致一次提交混了两路改动，靠 blob 逐字节核对才确认无丢失、无冲突。
