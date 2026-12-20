@@ -2,21 +2,26 @@
 -- 决定：2026-12-20 用户选 A（首次提交由服务端铸造答题人 token）。
 -- 归属：qznb 主仓 supabase/migrations（用户定），qznb-admin 不重复维护。
 --   文件名时间戳待定：必须大于 origin/main 当前最新迁移
---   20261220150000_wo55_big10_chat_rooms.sql（2026-12-20 实查），
+--   20261220170000_wo55_big12_credit.sql（2026-12-20 独立审查实查，见 R-9），
 --   实施时重新 fetch origin/main 再编号，勿沿用过期本地工作区。
--- v4 说明（第三轮审查 2026-12-20 12:23，条件通过，生产迁移仍不批准）：
---   本文件执行体与 v3 一字未改（数据库核心设计条件通过、待测试库验证）；
---   仅更新头部注释：迁移历史调查纠正 + 版本号收敛方案引用。
+-- v5 说明（第四轮独立审查 2026-12-20 15:24，建议改 R-1–R-9 已落实，
+--   生产迁移仍不批准）：
+--   本文件执行体与 v4 一字未改（从 begin; 到 commit; 逐字节一致，
+--   SHA-256 对比见配套文档 §9；数据库核心设计条件通过、待测试库验证）；
+--   仅更新头部注释：R-7（statements 表述降级）、R-9（最新迁移基准订正）
+--   与 R-1（mint_outcome_unknown 条件 (c) 累计口径引用）。
 --   前端可靠性设计（submissionStatus 状态机、flushPendingSave 重构、
---   mintPending 持久化、Token 写盘校验）见配套文档
---   drafts/c08-a-migration-draft-20261220.md §3.1-§3.4 与 §4 测试 20-24。
+--   mintPending 持久化、Token 写盘校验、累计口径与输家页内恢复、
+--   刷新恢复顺序）见配套文档
+--   drafts/c08-a-migration-draft-20261220.md §3.1-§3.6 与 §4 测试 20-25。
 -- 迁移源（v4 已纠正 v3 的错误结论）：
 --   三份原始迁移在 qznb/main 上都存在，v4 已重新拉取全文核对：
 --     20261205131224_couple_quiz_sessions.sql（原始建表，原 20261205213000 补档改名）
 --     20261205214500_couple_quiz_no_downgrade.sql（防降级，upsert 加 where … or excluded.status='completed'）
 --     20261220030200_couple_quiz_completed_immutable.sql（第 3 批，删掉 or 分支）
---   生产 schema_migrations 实际登记（用户 2026-12-20 12:23 只读核实，
---   statements 已核实有对应 SQL）：
+--   生产 schema_migrations 实际登记（用户 2026-12-20 12:23 只读核实：
+--   version + name 已核实；statements 未留档核实，待执行前按配套文档
+--   §1.4 前置核对逐行比对并留档，见 R-7）：
 --     20261205131224 / couple_quiz_sessions
 --     20261205131841 / couple_quiz_no_downgrade
 --     20261219185125 / 20261220_couple_quiz_completed_immutable
@@ -40,9 +45,10 @@
 --     旧前端 9 参数调用仍能匹配新函数并铸造无人持有的 token；去掉默认值后旧调用无法匹配。
 --     新前端首次铸造必须明确发送 p_token: <redacted>
 --   P0-2. 铸造响应丢失与双通道 fallback 的冲突由前端状态机解决（服务端不新增状态）：
---     仅当“本次是新会话首次铸造 + 本地无 token + 主通道传输失败无响应 + 备用通道同请求
+--     仅当“本次是新会话首次铸造 + 本地无 token + 同一次铸造流程内曾发生过无有效响应的
+--     传输失败（累计口径，见配套文档 §3.5，R-1）+ 备用通道同请求
 --     返回 invalid_token”四条件齐时，才进入 mint_outcome_unknown，废弃旧 id、生成新 id、
---     保留答案重试；普通 invalid_token（无前置传输失败）绝不自动换 id。
+--     保留答案重试；普通 invalid_token（本次铸造流程内无任何传输失败）绝不自动换 id。
 --   P0-3. completed 幂等确认：有效 token + 已 completed + 本次 p_status='completed'
 --     → 返回成功确认 {ok:true, already_completed:true}，不写任何字段；
 --     已 completed 且本次 p_status='in_progress' → 仍返回错误。
